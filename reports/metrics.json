@@ -1,0 +1,85 @@
+{
+  "updated": "2026-12-15",
+  "data": {
+    "train_images": 100,
+    "val_images": 14,
+    "king_crab": 56,
+    "true_crab": 58,
+    "note": "114 張：真實 90 + AI 生成 24。train 100 / val 14（val 全部真實，4 帝王蟹 + 10 真蟹）。val 14 張一直冇改，所以前後可以直接比較。"
+  },
+  "pose_v1": {
+    "model": "yolo11n-pose（10 個 coxa 關鍵點）",
+    "best_epoch": 45,
+    "trained_on": 35,
+    "box": {
+      "precision": 0.7915,
+      "recall": 0.7662,
+      "mAP50": 0.7624,
+      "mAP50_95": 0.2893
+    },
+    "pose": {
+      "precision": 0.9631,
+      "recall": 0.6,
+      "mAP50": 0.604,
+      "mAP50_95": 0.2721
+    }
+  },
+  "pose_v2": {
+    "model": "yolo11n-pose（加入 24 張生成圖後）",
+    "best_epoch": 76,
+    "trained_on": 59,
+    "box": {
+      "precision": 1.0,
+      "recall": 0.991,
+      "mAP50": 1.0,
+      "mAP50_95": 0.444
+    },
+    "pose": {
+      "precision": 0.679,
+      "recall": 0.6,
+      "mAP50": 0.505,
+      "mAP50_95": 0.378
+    }
+  },
+  "classify_v2": {
+    "model": "yolo11n-cls（帝王蟹 / 非帝王蟹）",
+    "best_epoch": 2,
+    "top1_acc": 1.0,
+    "top5_acc": 1.0,
+    "note": "5-image validation was 5/5 correct; with the 14-image val it is 14/14."
+  },
+  "pose_v3": {
+    "model": "yolo11n-pose（val 擴至 14 張後）",
+    "best_epoch": 103,
+    "trained_on": 50,
+    "box": {
+      "precision": 1.0,
+      "recall": 0.849,
+      "mAP50": 0.864,
+      "mAP50_95": 0.364
+    },
+    "pose": {
+      "precision": 0.524,
+      "recall": 0.357,
+      "mAP50": 0.33,
+      "mAP50_95": 0.233
+    }
+  },
+  "pose_v4": {
+    "model": "yolo11n-pose（加入 30 帝王蟹 + 20 真蟹新相後）",
+    "best_epoch": 103,
+    "trained_on": 100,
+    "box": {
+      "precision": 0.887,
+      "recall": 0.786,
+      "mAP50": 0.735,
+      "mAP50_95": 0.378
+    },
+    "pose": {
+      "precision": 0.899,
+      "recall": 0.634,
+      "mAP50": 0.629,
+      "mAP50_95": 0.315
+    }
+  }
+}
