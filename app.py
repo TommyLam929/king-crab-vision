@@ -22,16 +22,12 @@ import numpy as np
 from predict import (DEFAULT_MODEL, PredictError, decide, draw_result,
                      load_model, predict_probs)
 from pose import count_pairs, detect_pose, draw_pose, load_pose_model
+import predict_sex as sexpred
 
 MODEL_PATH = Path(DEFAULT_MODEL)
-_state = {"model": None, "pose": None}
+_state = {"model": None, "pose": None, "sex": None}
 POSE_PATH = Path("best_pose.pt")
-
-# 右上角「Sex Checker」跳轉掣：
-#   本機（localhost / 127.0.0.1）→ 去 http://127.0.0.1:7861
-#   分享 link（serveo）→ 去性別網站嘅公開 link（隧道重開後要更新，亦可用環境變數 SEX_PUBLIC_URL 覆蓋）
-SEX_LOCAL_URL = "http://127.0.0.1:7861"
-SEX_PUBLIC_URL = os.environ.get("SEX_PUBLIC_URL", "")
+SEX_PATH = Path("best_sex.pt")
 
 CSS = """
 .gradio-container { max-width: 1060px !important; margin: auto; }
@@ -112,21 +108,6 @@ footer { display: none !important; }
 .lamp-label { text-align: center; font-size: 14px; margin-top: 8px;
               color: var(--body-text-color-subdued); }
 @media (max-width: 620px) { .lamp { width: 74px; height: 74px; } .lamp-wrap { gap: 22px; } }
-
-/* ---------- 右上角跳轉性別網站按鈕 ---------- */
-.sex-jump {
-  position: fixed; top: 16px; right: 18px; z-index: 9999;
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 9px 16px; border-radius: 999px;
-  background: linear-gradient(135deg, #0a7ea4 0%, #16c2b0 100%) !important;
-  color: #fff !important; font-size: 14px; font-weight: 700;
-  text-decoration: none !important; white-space: nowrap;
-  box-shadow: 0 6px 18px rgba(10,126,164,.35);
-  border: 1px solid rgba(255,255,255,.35);
-  transition: transform .15s ease, filter .15s ease;
-}
-.sex-jump:hover { filter: brightness(1.08); transform: translateY(-1px); }
-@media (max-width: 620px) { .sex-jump { top: 10px; right: 10px; padding: 7px 12px; font-size: 13px; } }
 """
 
 # ---------------------------------------------------------------- 記錄與分數
@@ -187,6 +168,29 @@ def load_metrics_md():
     return "\n".join(lines)
 
 
+def load_sex_metrics_md():
+    """性別模型嘅驗證分數（reports/sex_metrics.json）。"""
+    f = REPORT_DIR / "sex_metrics.json"
+    if not f.exists():
+        return ""
+    m = json.loads(f.read_text(encoding="utf-8"))
+    pc = m["per_class"]
+    lines = [
+        "### Sex checker — classifier (male / not male)",
+        f"Validation: {m['n_val']} real photos · "
+        f"Accuracy (threshold {m['threshold_rule']}): **{m['accuracy'] * 100:.1f}%**",
+        "",
+        "| Class | Precision | Recall | F1 | TP | FP | FN |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for c in ("male", "not_male"):
+        d = pc[c]
+        lines.append(f"| {c} | {d['precision']:.3f} | {d['recall']:.3f} | {d['f1']:.3f} | "
+                     f"{d['tp']} | {d['fp']} | {d['fn']} |")
+    lines += ["", f"> {m['note']}"]
+    return "\n".join(lines)
+
+
 def add_log(source, info):
     _LOG.append([
         datetime.now().strftime("%H:%M:%S"),
@@ -224,23 +228,7 @@ HEADER = """
 </div>
 """
 
-# 右上角跳轉掣（本機 → localhost:7861；分享 link → 性別網站公開 link）
-SEX_BUTTON = (
-    '<a id="sex-jump" class="sex-jump" href="__LOCAL__" target="_blank" rel="noopener">'
-    '♂ Sex Checker →</a>'
-).replace("__LOCAL__", SEX_LOCAL_URL)
-
-SEX_BUTTON_JS = """
-const a = element.querySelector('#sex-jump');
-if (a) {
-  const h = window.location.hostname;
-  const isLocal = (h === 'localhost' || h === '127.0.0.1' || h === '::1');
-  const pub = '__PUBLIC__';
-  if (isLocal) { a.href = '__LOCAL__'; }
-  else if (pub) { a.href = pub; }
-  else { a.style.display = 'none'; }
-}
-""".replace("__LOCAL__", SEX_LOCAL_URL).replace("__PUBLIC__", SEX_PUBLIC_URL)
+# （性別判斷已改為同一網站嘅「Sex Checker」分頁，唔再需要跳轉掣）
 
 _STEP = (
     '<div style="flex:1 1 30%; min-width:200px;'
@@ -465,62 +453,215 @@ def reset():
     return PLACEHOLDER, LIGHTS_OFF, None, "", None, None
 
 
+# ---------------- Sex Checker（性別判斷分頁） ----------------
+def sex_lights(state):
+    """state: 'off' / 'male'（綠燈）/ 'not_male'（紅燈）"""
+    red = "lamp lamp-red-on" if state == "not_male" else "lamp lamp-red-off"
+    green = "lamp lamp-green-on" if state == "male" else "lamp lamp-green-off"
+    return (
+        '<div class="lamp-wrap">'
+        f'<div><div class="{red}"></div><div class="lamp-label">Not male · Return</div></div>'
+        f'<div><div class="{green}"></div><div class="lamp-label">Male · OK</div></div>'
+        "</div>"
+    )
+
+
+SEX_LIGHTS_OFF = sex_lights("off")
+
+
+def get_sex_model():
+    """性別分類模型；載入失敗就回傳 None，唔影響物種判斷。"""
+    if _state["sex"] is None:
+        try:
+            if SEX_PATH.is_file():
+                _state["sex"] = sexpred.load_model(str(SEX_PATH))
+            else:
+                _state["sex"] = False
+        except Exception:
+            _state["sex"] = False
+    return _state["sex"] or None
+
+
+def run_sex(image_input, threshold, source="upload"):
+    """性別判斷：P(male) ≥ threshold → male（OK）；否則 not_male（放回）。"""
+    if image_input is None:
+        return PLACEHOLDER, SEX_LIGHTS_OFF, None, "", None
+    model = get_sex_model()
+    if model is None:
+        return (card("239,68,68", "Error", "⚠️", "best_sex.pt not found on server"),
+                SEX_LIGHTS_OFF, None, "", None)
+    try:
+        img = image_input
+        if not isinstance(img, np.ndarray):
+            raise sexpred.PredictError("Unsupported image format.", 5)
+        if img.ndim == 2:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
+        bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+        pairs = sexpred.predict_probs(model, bgr)
+        info = sexpred.decide(pairs, float(threshold))
+        view = sexpred.draw_result(bgr, info)
+        out_rgb = cv2.cvtColor(view, cv2.COLOR_BGR2RGB)
+    except sexpred.PredictError as exc:
+        return (card("239,68,68", "Error", "⚠️", str(exc)), SEX_LIGHTS_OFF, None,
+                str(exc), None)
+    except Exception:
+        return (card("239,68,68", "Error", "⚠️", "Check the terminal"),
+                SEX_LIGHTS_OFF, None, "```\n" + traceback.format_exc() + "\n```", None)
+
+    if info["result"] == "male":
+        html = card("16,163,111", "RESULT", "Male — OK",
+                    f"Confidence {info['p_male'] * 100:.1f}%")
+        tip = "**OK to keep** — legal male."
+    else:
+        low = "" if info["confident"] else " (low confidence)"
+        html = card("239,68,68", "RESULT", "Not male — Return",
+                    f"P(male) {info['p_male'] * 100:.1f}%{low}")
+        tip = "**Return to sea** — not a male."
+    lamp = sex_lights(info["result"])
+    explain = (f"{tip}\n\n"
+               f"<span style='font-size:12px;color:var(--body-text-color-subdued);'>"
+               f"male {info['p_male'] * 100:.1f}%　/　not_male {info['p_not_male'] * 100:.1f}%"
+               f"<br>{info['reason']}</span>")
+    _LOG.append([datetime.now().strftime("%H:%M:%S"), source + " (sex)", info["result"],
+                 f"{info['p_male'] * 100:.1f}%",
+                 f"not_male {info['p_not_male'] * 100:.1f}%",
+                 "是" if info["confident"] else "否"])
+    if len(_LOG) > _MAX_LOG:
+        del _LOG[0:len(_LOG) - _MAX_LOG]
+    return html, lamp, {n: p for n, p in pairs}, explain, out_rgb
+
+
+def run_sex_cam(image_input, threshold, active_tab="Live Camera"):
+    # 只喺 Sex Checker 嘅 Live Camera 分頁開住嗰陣先更新，避免串流覆蓋上載相片結果
+    if active_tab != "Live Camera":
+        return [gr.skip()] * 5
+    return run_sex(image_input, threshold, source="camera")
+
+
+def reset_sex():
+    return PLACEHOLDER, SEX_LIGHTS_OFF, None, "", None
+
+
 with gr.Blocks(title="King Crab Vision Classifier") as demo:
     gr.HTML(DECO)
-    gr.HTML(SEX_BUTTON, js_on_load=SEX_BUTTON_JS)
     gr.HTML(HEADER)
     gr.HTML(STEPS)
 
-    with gr.Row(equal_height=False):
-        with gr.Column(scale=1):
-            tab_state = gr.State("Upload Photo")
-            with gr.Tabs() as tabs:
-                with gr.Tab("Upload Photo"):
-                    image_up = gr.Image(type="numpy", sources=["upload"],
-                                        height=300, label=None)
-                with gr.Tab("Live Camera"):
-                    image_cam = gr.Image(type="numpy", sources=["webcam"],
-                                         streaming=True, height=300, label=None)
-                    gr.Markdown(
-                        "<span style='font-size:12px;color:var(--body-text-color-subdued);'>"
-                        "Click the camera icon to start continuous scanning — results update only while this tab is open. "
-                        "Switch to Upload Photo to analyse a still photo (camera frames will no longer overwrite it)."
-                        "</span>")
+    with gr.Tabs():
+        # ---------- 分頁 1：物種（帝王蟹／非帝王蟹）＋ coxa 關鍵點 ----------
+        with gr.Tab("King Crab Species & Coxa"):
+            with gr.Row(equal_height=False):
+                with gr.Column(scale=1):
+                    tab_state = gr.State("Upload Photo")
+                    with gr.Tabs() as tabs:
+                        with gr.Tab("Upload Photo"):
+                            image_up = gr.Image(type="numpy", sources=["upload"],
+                                                height=300, label=None)
+                        with gr.Tab("Live Camera"):
+                            image_cam = gr.Image(type="numpy", sources=["webcam"],
+                                                 streaming=True, height=300, label=None)
+                            gr.Markdown(
+                                "<span style='font-size:12px;color:var(--body-text-color-subdued);'>"
+                                "Click the camera icon to start continuous scanning — results update only while this tab is open. "
+                                "Switch to Upload Photo to analyse a still photo (camera frames will no longer overwrite it)."
+                                "</span>")
+                    with gr.Row():
+                        btn = gr.Button("Analyse", variant="primary", size="lg", scale=3)
+                        clear = gr.Button("Clear", size="lg", scale=1)
+
+                with gr.Column(scale=1):
+                    lamps = gr.HTML(LIGHTS_OFF)
+                    verdict = gr.HTML(PLACEHOLDER)
+                    bars = gr.Label(num_top_classes=2, label="Model probabilities")
+                    explain = gr.Markdown("")
+                    pose_img = gr.Image(label="Pose: coxa keypoints", interactive=False, height=380)
+
+            with gr.Accordion("Advanced settings (normally no need to change)", open=False):
+                gr.Markdown("The higher the number, the more cautious: a low-confidence result is flagged instead of guessed.")
+                th = gr.Slider(0.50, 0.99, value=0.75, step=0.01, label="Confidence threshold")
+                mg = gr.Slider(0.00, 0.50, value=0.15, step=0.01, label="Min. gap between top-1 and top-2")
+
+            with gr.Accordion("Model analysis image", open=False):
+                image_out = gr.Image(label="Annotated image", interactive=False)
+
+            tabs.select(fn=on_tab_select, inputs=None, outputs=tab_state)
+            btn.click(fn=run, inputs=[image_up, th, mg],
+                      outputs=[verdict, lamps, bars, explain, image_out, pose_img])
+            image_up.change(fn=run, inputs=[image_up, th, mg],
+                            outputs=[verdict, lamps, bars, explain, image_out, pose_img])
+            image_cam.stream(fn=run_cam, inputs=[image_cam, th, mg, tab_state],
+                             outputs=[verdict, lamps, bars, explain, image_out, pose_img],
+                             stream_every=0.8, show_progress=False)
+            clear.click(fn=reset, outputs=[verdict, lamps, bars, explain, image_out, pose_img])
+
+        # ---------- 分頁 2：Sex Checker（性別判斷） ----------
+        with gr.Tab("Sex Checker (Male / Not male)"):
+            gr.Markdown(
+                "<span style='font-size:13px;color:var(--body-text-color-subdued);'>"
+                "Photograph the crab's <strong>belly (ventral side)</strong> — "
+                "is it <strong>MALE</strong> (OK to keep) or not (return to sea)?</span>")
+            with gr.Row(equal_height=False):
+                with gr.Column(scale=1):
+                    sex_tab_state = gr.State("Upload Photo")
+                    with gr.Tabs() as sex_tabs:
+                        with gr.Tab("Upload Photo"):
+                            sex_up = gr.Image(type="numpy", sources=["upload"],
+                                              height=300, label=None)
+                        with gr.Tab("Live Camera"):
+                            sex_cam = gr.Image(type="numpy", sources=["webcam"],
+                                               streaming=True, height=300, label=None)
+                            gr.Markdown(
+                                "<span style='font-size:12px;color:var(--body-text-color-subdued);'>"
+                                "Click the camera icon to start continuous scanning — results update only while this tab is open.</span>")
+                    with gr.Row():
+                        sex_btn = gr.Button("Analyse", variant="primary", size="lg", scale=3)
+                        sex_clear = gr.Button("Clear", size="lg", scale=1)
+
+                with gr.Column(scale=1):
+                    sex_lamps = gr.HTML(SEX_LIGHTS_OFF)
+                    sex_verdict = gr.HTML(PLACEHOLDER)
+                    sex_bars = gr.Label(num_top_classes=2, label="Model probabilities")
+                    sex_explain = gr.Markdown("")
+                    sex_out = gr.Image(label="Annotated image", interactive=False)
+
+            with gr.Accordion("Advanced settings (normally no need to change)", open=False):
+                gr.Markdown("P(male) must be at least this value to say MALE (OK); otherwise NOT MALE (return).")
+                sex_th = gr.Slider(0.50, 0.99, value=0.75, step=0.01, label="P(male) threshold")
+
+            sex_tabs.select(fn=on_tab_select, inputs=None, outputs=sex_tab_state)
+            sex_btn.click(fn=run_sex, inputs=[sex_up, sex_th],
+                          outputs=[sex_verdict, sex_lamps, sex_bars, sex_explain, sex_out])
+            sex_up.change(fn=run_sex, inputs=[sex_up, sex_th],
+                          outputs=[sex_verdict, sex_lamps, sex_bars, sex_explain, sex_out])
+            sex_cam.stream(fn=run_sex_cam, inputs=[sex_cam, sex_th, sex_tab_state],
+                           outputs=[sex_verdict, sex_lamps, sex_bars, sex_explain, sex_out],
+                           stream_every=0.8, show_progress=False)
+            sex_clear.click(fn=reset_sex,
+                            outputs=[sex_verdict, sex_lamps, sex_bars, sex_explain, sex_out])
+
+        # ---------- 分頁 3：分數與紀錄 ----------
+        with gr.Tab("Scores & Log"):
+            gr.Markdown(load_metrics_md())
+            sex_md = load_sex_metrics_md()
+            if sex_md:
+                gr.Markdown(sex_md)
             with gr.Row():
-                btn = gr.Button("Analyse", variant="primary", size="lg", scale=3)
-                clear = gr.Button("Clear", size="lg", scale=1)
-
-        with gr.Column(scale=1):
-            lamps = gr.HTML(LIGHTS_OFF)
-            verdict = gr.HTML(PLACEHOLDER)
-            bars = gr.Label(num_top_classes=2, label="Model probabilities")
-            explain = gr.Markdown("")
-            pose_img = gr.Image(label="Pose: coxa keypoints", interactive=False, height=380)
-
-    with gr.Tab("Scores & Log"):
-        gr.Markdown(load_metrics_md())
-        with gr.Row():
-            gr.Markdown("### Prediction log (latest 200)")
-            refresh = gr.Button("Refresh", size="sm", scale=0)
-        log_table = gr.Dataframe(
-            headers=["Time", "Source", "Result", "Confidence", "Runner-up", "Confident"],
-            value=[], interactive=False, wrap=True)
-        with gr.Row():
-            if (REPORT_DIR / "cls_confusion_matrix.png").exists():
-                gr.Image(str(REPORT_DIR / "cls_confusion_matrix.png"),
-                         label="Classifier confusion matrix", interactive=False)
-            if (REPORT_DIR / "pose_confusion_matrix.png").exists():
-                gr.Image(str(REPORT_DIR / "pose_confusion_matrix.png"),
-                         label="Pose confusion matrix", interactive=False)
-        refresh.click(fn=show_log, outputs=log_table)
-
-    with gr.Accordion("Advanced settings (normally no need to change)", open=False):
-        gr.Markdown("The higher the number, the more cautious: a low-confidence result is flagged instead of guessed.")
-        th = gr.Slider(0.50, 0.99, value=0.75, step=0.01, label="Confidence threshold")
-        mg = gr.Slider(0.00, 0.50, value=0.15, step=0.01, label="Min. gap between top-1 and top-2")
-
-    with gr.Accordion("Model analysis image", open=False):
-        image_out = gr.Image(label="Annotated image", interactive=False)
+                gr.Markdown("### Prediction log (latest 200)")
+                refresh = gr.Button("Refresh", size="sm", scale=0)
+            log_table = gr.Dataframe(
+                headers=["Time", "Source", "Result", "Confidence", "Runner-up", "Confident"],
+                value=[], interactive=False, wrap=True)
+            with gr.Row():
+                if (REPORT_DIR / "cls_confusion_matrix.png").exists():
+                    gr.Image(str(REPORT_DIR / "cls_confusion_matrix.png"),
+                             label="Classifier confusion matrix", interactive=False)
+                if (REPORT_DIR / "pose_confusion_matrix.png").exists():
+                    gr.Image(str(REPORT_DIR / "pose_confusion_matrix.png"),
+                             label="Pose confusion matrix", interactive=False)
+                if (REPORT_DIR / "sex_confusion_matrix.png").exists():
+                    gr.Image(str(REPORT_DIR / "sex_confusion_matrix.png"),
+                             label="Sex checker confusion matrix", interactive=False)
+            refresh.click(fn=show_log, outputs=log_table)
 
     gr.HTML(
         '<div style="text-align:center;font-size:12px;'
@@ -528,16 +669,6 @@ with gr.Blocks(title="King Crab Vision Classifier") as demo:
         "Ventral (belly) views only; dorsal, blurry or too-far photos are flagged. "
         "This tool is for reference only and cannot replace an expert.</div>"
     )
-
-    tabs.select(fn=on_tab_select, inputs=None, outputs=tab_state)
-    btn.click(fn=run, inputs=[image_up, th, mg],
-              outputs=[verdict, lamps, bars, explain, image_out, pose_img])
-    image_up.change(fn=run, inputs=[image_up, th, mg],
-                    outputs=[verdict, lamps, bars, explain, image_out, pose_img])
-    image_cam.stream(fn=run_cam, inputs=[image_cam, th, mg, tab_state],
-                     outputs=[verdict, lamps, bars, explain, image_out, pose_img],
-                     stream_every=0.8, show_progress=False)
-    clear.click(fn=reset, outputs=[verdict, lamps, bars, explain, image_out, pose_img])
 
 if __name__ == "__main__":
     import argparse
@@ -571,6 +702,17 @@ if __name__ == "__main__":
             print("[Info] best_pose.pt not found — coxa points will not be drawn")
     except Exception as _e:
         print(f"[Warning] Pose model failed to load: {_e}")
+
+    # 性別模型（Sex Checker 分頁）—— 冇都唔影響物種判斷
+    try:
+        if get_sex_model() is not None:
+            import numpy as _np2
+            sexpred.predict_probs(get_sex_model(), _np2.zeros((224, 224, 3), dtype=_np2.uint8))
+            print("[Ready] Sex model (male / not male) loaded")
+        else:
+            print("[Info] best_sex.pt not found — Sex Checker will show an error")
+    except Exception as _e:
+        print(f"[Warning] Sex model failed to load: {_e}")
 
     on_cloud = bool(os.environ.get("SPACE_ID") or os.environ.get("RENDER") or os.environ.get("PORT"))
     kwargs = {"server_port": args.port, "inbrowser": (not args.share and not on_cloud),

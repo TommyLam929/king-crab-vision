@@ -1,0 +1,169 @@
+{
+  "updated": "2026-12-16",
+  "threshold_rule": 0.75,
+  "confusion_matrix": {
+    "male": {
+      "male": 10,
+      "not_male": 1
+    },
+    "not_male": {
+      "male": 0,
+      "not_male": 11
+    }
+  },
+  "accuracy": 0.9545,
+  "n_val": 22,
+  "per_class": {
+    "male": {
+      "tp": 10,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1.0,
+      "recall": 0.9091,
+      "f1": 0.9524
+    },
+    "not_male": {
+      "tp": 11,
+      "fp": 1,
+      "fn": 0,
+      "precision": 0.9167,
+      "recall": 1.0,
+      "f1": 0.9565
+    }
+  },
+  "rows": [
+    {
+      "file": "pic_kingcrab01.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 1.0
+    },
+    {
+      "file": "pic_kingcrab06.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 1.0
+    },
+    {
+      "file": "pic_kingcrab07.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 1.0
+    },
+    {
+      "file": "pic_kingcrab09.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 1.0
+    },
+    {
+      "file": "pic_kingcrab16.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 1.0
+    },
+    {
+      "file": "pic_kingcrab18.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 1.0
+    },
+    {
+      "file": "pic_kingcrab22.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 1.0
+    },
+    {
+      "file": "pic_kingcrab23.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 0.9999
+    },
+    {
+      "file": "pic_kingcrab30.jpg",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 1.0
+    },
+    {
+      "file": "帝王蟹腹面 (5).jpg",
+      "truth": "male",
+      "pred": "not_male",
+      "p_male": 0.5412
+    },
+    {
+      "file": "帝王蟹腹面(15).webp",
+      "truth": "male",
+      "pred": "male",
+      "p_male": 0.8019
+    },
+    {
+      "file": "雌 (20).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (26).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (27).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (28).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (31).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (38).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (4).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (40).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (42).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (43).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    },
+    {
+      "file": "雌 (5).jpeg",
+      "truth": "not_male",
+      "pred": "not_male",
+      "p_male": 0.0
+    }
+  ],
+  "note": "Threshold rule: P(male) >= 0.75 -> male; otherwise not_male. Ultralytics argmax top-1 was 1.00 (22/22); with the 0.75 threshold one male photo (P(male)=54.1%) is sent to 'not_male' (safe side)."
+}
