@@ -15,6 +15,12 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+# 免費雲端只有 0.1 CPU：限制每個程式只用 1 條執行緒，避免多執行緒爭奪反而卡死
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("TORCH_NUM_THREADS", "1")
+
 import cv2
 import gradio as gr
 import numpy as np
@@ -367,6 +373,8 @@ def get_pose_model():
 
 def run(image_input, threshold, margin, source="upload"):
     """Gradio 會傳 numpy（RGB）入嚟：上載相片同 webcam 串流都係。"""
+    import time as _t
+    _t0 = _t.perf_counter()
     if image_input is None:
         return PLACEHOLDER, LIGHTS_OFF, None, "", None, None
 
@@ -434,6 +442,7 @@ def run(image_input, threshold, margin, source="upload"):
                + "</span>")
 
     add_log(source, info)
+    print(f"[run] {info['result']} in {_t.perf_counter() - _t0:.1f}s", flush=True)
     return html, lamp, {n: pr for n, pr in pairs}, explain, out_rgb, pose_rgb
 
 
@@ -703,16 +712,8 @@ if __name__ == "__main__":
     except Exception as _e:
         print(f"[Warning] Pose model failed to load: {_e}")
 
-    # 性別模型（Sex Checker 分頁）—— 冇都唔影響物種判斷
-    try:
-        if get_sex_model() is not None:
-            import numpy as _np2
-            sexpred.predict_probs(get_sex_model(), _np2.zeros((224, 224, 3), dtype=_np2.uint8))
-            print("[Ready] Sex model (male / not male) loaded")
-        else:
-            print("[Info] best_sex.pt not found — Sex Checker will show an error")
-    except Exception as _e:
-        print(f"[Warning] Sex model failed to load: {_e}")
+    # 性別模型（Sex Checker 分頁）唔喺啟動時預載：慳記憶體，第一次入 Sex 分頁先用時才載入
+    print("[Info] Sex model loads on first use (lazy)")
 
     on_cloud = bool(os.environ.get("SPACE_ID") or os.environ.get("RENDER") or os.environ.get("PORT"))
     kwargs = {"server_port": args.port, "inbrowser": (not args.share and not on_cloud),
@@ -722,4 +723,9 @@ if __name__ == "__main__":
     if args.lan or on_cloud:
         kwargs["server_name"] = "0.0.0.0"
 
+    # 一次只處理一個 request，避免連續上載排隊越排越長
+    try:
+        demo.queue(default_concurrency_limit=1, max_size=4)
+    except TypeError:
+        demo.queue(concurrency_count=1)
     demo.launch(**kwargs)
