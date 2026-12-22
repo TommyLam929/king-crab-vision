@@ -688,32 +688,32 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "7860")))
     args = ap.parse_args()
 
-    if not MODEL_PATH.exists():
-        print(f"[Info] Model not found: {MODEL_PATH.resolve()} — run train_cls.py first.")
-    else:
-        # 啟動時先載入模型 + 暖機，避免第一次撳掣要等 4 秒
+    # 唔喺啟動時同步載入模型：即刻開好 web server（避免 Render 冷啟動期間出現 502），
+    # 再由背景執行緒預熱模型；第一個 request 會等模型載入完成。
+    def _warm_models():
         import time as _t
         _t0 = _t.perf_counter()
         try:
-            import numpy as _np
-            _m = get_model()
-            _blank = _np.zeros((224, 224, 3), dtype=_np.uint8)
-            predict_probs(_m, _blank)          # 暖機（第一次推論最慢）
-            print(f"[Ready] Model preloaded in {(_t.perf_counter() - _t0):.1f} s")
+            if MODEL_PATH.exists():
+                import numpy as _np
+                _m = get_model()
+                predict_probs(_m, _np.zeros((224, 224, 3), dtype=_np.uint8))
+                print(f"[Ready] Classifier preloaded in {(_t.perf_counter() - _t0):.1f} s", flush=True)
         except Exception as _e:
-            print(f"[Warning] Model preload failed: {_e}")
-
-    # 姿態模型（畫 coxa 點）—— 冇都唔影響分類判斷
-    try:
-        if get_pose_model() is not None:
-            print("[Ready] Pose model (coxa keypoints) loaded")
-        else:
-            print("[Info] best_pose.pt not found — coxa points will not be drawn")
-    except Exception as _e:
-        print(f"[Warning] Pose model failed to load: {_e}")
+            print(f"[Warning] Classifier warmup failed: {_e}", flush=True)
+        try:
+            if get_pose_model() is not None:
+                print("[Ready] Pose model (coxa keypoints) loaded", flush=True)
+            else:
+                print("[Info] best_pose.pt not found — coxa points will not be drawn", flush=True)
+        except Exception as _e:
+            print(f"[Warning] Pose model failed to load: {_e}", flush=True)
 
     # 性別模型（Sex Checker 分頁）唔喺啟動時預載：慳記憶體，第一次入 Sex 分頁先用時才載入
-    print("[Info] Sex model loads on first use (lazy)")
+    print("[Info] Sex model loads on first use (lazy)", flush=True)
+
+    import threading as _th
+    _th.Thread(target=_warm_models, daemon=True).start()
 
     on_cloud = bool(os.environ.get("SPACE_ID") or os.environ.get("RENDER") or os.environ.get("PORT"))
     kwargs = {"server_port": args.port, "inbrowser": (not args.share and not on_cloud),
