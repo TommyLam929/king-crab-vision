@@ -22,6 +22,7 @@ KPT_NAMES = [
     "R_p5_coxa", "L_p5_coxa",
 ]
 PAIR_THR = 0.5
+LINE_THR = 0.4   # 只影響畫黃線：兩點信心都 ≥ 0.4 就畫線（計數仍用 PAIR_THR 0.5）
 
 
 def load_pose_model(path=POSE_MODEL):
@@ -57,7 +58,7 @@ def draw_pose(img, points, visible, per_pair, title=None):
     if points:
         for i in range(5):
             a, b = points[2 * i], points[2 * i + 1]
-            if a[2] >= PAIR_THR and b[2] >= PAIR_THR:
+            if a[2] >= LINE_THR and b[2] >= LINE_THR:
                 cv2.line(out, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])),
                          (0, 220, 255), 2, cv2.LINE_AA)
         for i, (x, y, c) in enumerate(points):
